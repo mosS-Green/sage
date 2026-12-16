@@ -49,7 +49,7 @@ suspend fun runTextCommand(
 ): CommandOutcome {
     // keys_keystore_error rather than a "reinstall" message: the usual cause is the Keystore key
     // being invalidated by a lock-screen change, where re-adding the keys is enough.
-    if (!keyManager.keystoreAvailable) {
+    if (!keyManager.keystoreAvailable && keyManager.getKeys().isEmpty()) {
         return CommandOutcome.Unavailable(context.getString(R.string.keys_keystore_error))
     }
 

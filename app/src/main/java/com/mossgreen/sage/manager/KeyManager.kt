@@ -165,6 +165,18 @@ class KeyManager internal constructor(
     private fun saveKeys(keys: List<String>): Boolean {
         val arr = JSONArray(keys)
         val jsonStr = arr.toString()
+        if (!cipher.available) {
+            val backup = encodeBackup(jsonStr) ?: return false
+            prefs.edit()
+                .remove(PREF_KEY_ARRAY)
+                .apply {
+                    if (keys.isEmpty()) remove(PREF_KEY_BACKUP)
+                    else putString(PREF_KEY_BACKUP, backup)
+                }
+                .commit()
+            cacheKeys(keys, null)
+            return true
+        }
         return try {
             val cipherText = cipher.encrypt(jsonStr)
             val backup = encodeBackup(jsonStr)

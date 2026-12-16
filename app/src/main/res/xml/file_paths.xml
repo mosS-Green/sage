@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="dl_staging" path="dl_staging/" />
     <external-path name="downloads_sage" path="Download/sage/" />
     <external-path name="external_files" path="." />
 </paths>

@@ -31,18 +31,23 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.mossgreen.sage.manager.CommandManager
-import com.mossgreen.sage.manager.LastFmManager
 import com.mossgreen.sage.manager.MonitoredChatsManager
+import com.mossgreen.sage.manager.NowPlayingManager
 import com.mossgreen.sage.manager.ScreenCaptureManager
 import com.mossgreen.sage.model.GeminiModels
 import com.mossgreen.sage.model.GroqModels
 import com.mossgreen.sage.model.PrefKeys
 import com.mossgreen.sage.model.ProviderType
 import com.mossgreen.sage.provider.EndpointValidator
+import com.mossgreen.sage.service.MediaDownloader
 import com.mossgreen.sage.ui.components.ScreenTitle
 import com.mossgreen.sage.ui.components.SlateCard
 import com.mossgreen.sage.ui.components.SlateDivider
 import com.mossgreen.sage.ui.components.SlateTextField
+import com.yausername.youtubedl_android.YoutubeDL
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,7 +55,7 @@ fun SettingsScreen(
     commandManager: CommandManager,
     prefs: SharedPreferences,
     monitoredChatsManager: MonitoredChatsManager,
-    lastFmManager: LastFmManager,
+    nowPlayingManager: NowPlayingManager,
     screenCaptureManager: ScreenCaptureManager,
     onNavigateToMonitoredChats: () -> Unit = {},
     onNavigateToScreenCaptures: () -> Unit = {}
@@ -86,10 +91,26 @@ fun SettingsScreen(
     var prefixError by remember { mutableStateOf<String?>(null) }
     var temperature by remember { mutableStateOf(prefs.getFloat(PrefKeys.TEMPERATURE, 0.5f)) }
 
-    var lastFmUsername by rememberSaveable { mutableStateOf(lastFmManager.getUsername()) }
-    var lastFmApiKey by rememberSaveable { mutableStateOf(lastFmManager.getApiKey()) }
-    var lastFmShownName by rememberSaveable { mutableStateOf(lastFmManager.getShownName()) }
-    var lastFmVerb by rememberSaveable { mutableStateOf(lastFmManager.getVerb()) }
+    var rnShownName by rememberSaveable { mutableStateOf(nowPlayingManager.getShownName().let { if (it == "I") "" else it }) }
+    var rnVerb by rememberSaveable { mutableStateOf(nowPlayingManager.getVerb().let { if (it == "listening") "" else it }) }
+    var hasNotificationAccess by remember { mutableStateOf(nowPlayingManager.hasNotificationAccess()) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationAccess = nowPlayingManager.hasNotificationAccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var isUpdatingYtDlp by remember { mutableStateOf(false) }
+    var ytDlpMessage by remember { mutableStateOf<String?>(null) }
+    var ytDlpSuccess by remember { mutableStateOf(false) }
+    val ytDlpUpdatedMsg = stringResource(R.string.ytdlp_updated)
+    val ytDlpUpToDateMsg = stringResource(R.string.ytdlp_up_to_date)
 
     val prefixErrorLength = stringResource(R.string.settings_prefix_error_length)
     val prefixErrorWhitespace = stringResource(R.string.settings_prefix_error_whitespace)
@@ -453,57 +474,125 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Card 3: Last.fm (?rn)
+        // Card 3: Now Playing (?rn)
         SlateCard {
             Text(
-                text = stringResource(R.string.lastfm_title),
+                text = stringResource(R.string.now_playing_title),
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
-            SlateTextField(
-                value = lastFmUsername,
-                onValueChange = {
-                    lastFmUsername = it
-                    lastFmManager.setUsername(it)
-                },
-                placeholder = { Text(stringResource(R.string.lastfm_username_placeholder)) },
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            SlateTextField(
-                value = lastFmApiKey,
-                onValueChange = {
-                    lastFmApiKey = it
-                    lastFmManager.setApiKey(it)
-                },
-                placeholder = { Text(stringResource(R.string.lastfm_api_key_placeholder)) },
-                singleLine = true
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (hasNotificationAccess) stringResource(R.string.now_playing_access_granted)
+                    else stringResource(R.string.now_playing_access_needed),
+                    fontSize = 13.sp,
+                    color = if (hasNotificationAccess) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                )
+                if (!hasNotificationAccess) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            nowPlayingManager.openNotificationAccessSettings()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text(stringResource(R.string.now_playing_grant_access))
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SlateTextField(
-                    value = lastFmShownName,
+                    value = rnShownName,
                     onValueChange = {
-                        lastFmShownName = it
-                        lastFmManager.setShownName(it)
+                        rnShownName = it
+                        nowPlayingManager.setShownName(it)
                     },
-                    placeholder = { Text(stringResource(R.string.lastfm_shown_name_placeholder)) },
+                    placeholder = { Text(stringResource(R.string.now_playing_shown_name_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 SlateTextField(
-                    value = lastFmVerb,
+                    value = rnVerb,
                     onValueChange = {
-                        lastFmVerb = it
-                        lastFmManager.setVerb(it)
+                        rnVerb = it
+                        nowPlayingManager.setVerb(it)
                     },
-                    placeholder = { Text(stringResource(R.string.lastfm_verb_placeholder)) },
+                    placeholder = { Text(stringResource(R.string.now_playing_verb_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Card 3b: Media Downloader (?dl) - yt-dlp update
+        SlateCard {
+            Text(
+                text = stringResource(R.string.ytdlp_title),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.ytdlp_desc),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    isUpdatingYtDlp = true
+                    ytDlpMessage = null
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            MediaDownloader.updateYtDlp(context)
+                        }
+                        isUpdatingYtDlp = false
+                        res.fold(
+                            onSuccess = { status ->
+                                ytDlpSuccess = true
+                                ytDlpMessage = if (status == YoutubeDL.UpdateStatus.DONE) {
+                                    ytDlpUpdatedMsg
+                                } else {
+                                    ytDlpUpToDateMsg
+                                }
+                            },
+                            onFailure = { err ->
+                                ytDlpSuccess = false
+                                ytDlpMessage = context.getString(
+                                    R.string.ytdlp_update_failed,
+                                    err.message ?: "Unknown error"
+                                )
+                            }
+                        )
+                    }
+                },
+                enabled = !isUpdatingYtDlp,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text(if (isUpdatingYtDlp) stringResource(R.string.ytdlp_updating) else stringResource(R.string.ytdlp_update_btn))
+            }
+            ytDlpMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    color = if (ytDlpSuccess) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp)
                 )
             }
         }

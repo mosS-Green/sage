@@ -140,7 +140,7 @@ fun SageMainScreen(vm: SageViewModel = viewModel()) {
                                     commandManager = vm.commandManager,
                                     prefs = vm.prefs,
                                     monitoredChatsManager = vm.monitoredChatsManager,
-                                    lastFmManager = vm.lastFmManager,
+                                    nowPlayingManager = vm.nowPlayingManager,
                                     screenCaptureManager = vm.screenCaptureManager,
                                     onNavigateToMonitoredChats = { showMonitoredChats = true },
                                     onNavigateToScreenCaptures = { showScreenCaptures = true }

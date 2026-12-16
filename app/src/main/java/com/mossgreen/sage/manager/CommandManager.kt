@@ -62,9 +62,11 @@ class CommandManager(context: Context) {
         "cut" to "Cut the text to clipboard.",
         "paste" to "Paste from clipboard.",
         "replace" to "Replace text with clipboard content.",
-        "yt" to "Download YouTube video or audio from link in text.",
+        "dl" to "Download video or audio from YouTube, YouTube Music, Facebook, or Instagram link.",
         "tr" to "Transcribe WhatsApp voice note matching duration mm:ss (e.g. 01:23?tr or ?tr 01:23).",
-        "rn" to "Share currently playing or recently played track on Last.fm.",
+        "rn" to "Share currently playing media from your device.",
+        "=" to "Calculate the math expression before ?=.",
+        "rHHMM" to "Set a reminder at 24h time HHMM (e.g. Buy milk ?r1830).",
         "ss" to "Capture complete accessibility screen context to SS Outputs log."
     )
 
@@ -331,6 +333,15 @@ class CommandManager(context: Context) {
             val durationPart = text.substring(trIdx + trPrefix.length).trim()
             if (durationPart.matches(Regex("\\d{1,2}:\\d{2}"))) {
                 return Command("${trPrefix}$durationPart", "Transcribe voice note matching duration $durationPart", true)
+            }
+        }
+        // Reminder trigger — e.g., ?r1430 (24h HHMM)
+        val reminderPrefix = "${prefix}r"
+        val reminderIdx = text.lastIndexOf(reminderPrefix)
+        if (reminderIdx >= 0) {
+            val timePart = text.substring(reminderIdx + reminderPrefix.length)
+            if (timePart.length == 4 && timePart.all { it.isDigit() }) {
+                return Command("${reminderPrefix}$timePart", "Set a reminder for $timePart", true)
             }
         }
         return null

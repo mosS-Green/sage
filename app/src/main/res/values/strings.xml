@@ -159,12 +159,22 @@
     <string name="monitored_chats_delete_desc">Remove chat</string>
     <string name="monitored_chats_back_desc">Back to Settings</string>
 
-    <!-- Last.fm (?rn) -->
-    <string name="lastfm_title">Last.fm (?rn)</string>
-    <string name="lastfm_username_placeholder">Last.fm Username</string>
-    <string name="lastfm_api_key_placeholder">Last.fm API Key</string>
-    <string name="lastfm_shown_name_placeholder">Shown Name (e.g. Leaf)</string>
-    <string name="lastfm_verb_placeholder">Verb (e.g. listening)</string>
+    <!-- Now Playing (?rn) -->
+    <string name="now_playing_title">Now Playing (?rn)</string>
+    <string name="now_playing_shown_name_placeholder">Shown Name (e.g. Leaf)</string>
+    <string name="now_playing_verb_placeholder">Verb (e.g. listening)</string>
+    <string name="now_playing_access_granted">Notification access granted</string>
+    <string name="now_playing_access_needed">Notification access required to read active media</string>
+    <string name="now_playing_grant_access">Grant</string>
+
+    <!-- Media Downloader (?dl) -->
+    <string name="ytdlp_title">Media Downloader (?dl)</string>
+    <string name="ytdlp_desc">Update yt-dlp if YouTube, Facebook, or Instagram downloads stop working.</string>
+    <string name="ytdlp_update_btn">Update yt-dlp</string>
+    <string name="ytdlp_updating">Updating…</string>
+    <string name="ytdlp_updated">yt-dlp updated to latest version</string>
+    <string name="ytdlp_up_to_date">yt-dlp is already up to date</string>
+    <string name="ytdlp_update_failed">Update failed: %1$s</string>
 
     <!-- SS Outputs (?ss) -->
     <string name="ss_title">SS Outputs</string>

@@ -9,13 +9,12 @@
     public static ** valueOf(java.lang.String);
 }
 
-# Rules for NewPipeExtractor
--keep class org.schabi.newpipe.extractor.** { *; }
--dontwarn org.schabi.newpipe.extractor.**
-
-# Rules for Rhino (used by NewPipeExtractor)
--keep class org.mozilla.javascript.** { *; }
--dontwarn org.mozilla.javascript.**
+# Rules for youtubedl-android (yt-dlp + ffmpeg)
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }
+-keep class io.github.junkfood02.youtubedl_android.** { *; }
+-keep class com.arthenica.ffmpegkit.** { *; }
+-dontwarn com.yausername.**
 
 # Rules for OkHttp
 -dontwarn okhttp3.**

@@ -103,20 +103,36 @@ class CommandManagerTest {
         assertTrue(result.isBuiltIn)
     }
 
+    @Test
+    fun findCommand_calc_returnsSystemCommand() {
+        val result = commandManager.findCommand("2 + 3?=")
+        assertNotNull(result)
+        assertEquals("?=", result!!.trigger)
+        assertTrue(result.isBuiltIn)
+    }
+
+    @Test
+    fun findCommand_reminder_returnsSystemCommand() {
+        val result = commandManager.findCommand("Call mom ?r1430")
+        assertNotNull(result)
+        assertEquals("?r1430", result!!.trigger)
+        assertTrue(result.isBuiltIn)
+    }
+
     // --- getCommands ---
 
     @Test
-    fun getCommands_returnsEighteenBuiltInByDefault() {
+    fun getCommands_returnsTwentyBuiltInByDefault() {
         val commands = commandManager.getCommands()
-        assertEquals(18, commands.size)
+        assertEquals(20, commands.size)
     }
 
     @Test
     fun getCommands_systemCommandsHaveIsBuiltInTrue() {
         val commands = commandManager.getCommands()
-        val systemTriggers = listOf("?undo", "?copy", "?cut", "?paste", "?replace", "?yt", "?tr", "?rn", "?ss")
+        val systemTriggers = listOf("?undo", "?copy", "?cut", "?paste", "?replace", "?dl", "?tr", "?rn", "?=", "?rHHMM", "?ss")
         val systemCommands = commands.filter { it.trigger in systemTriggers }
-        assertEquals(9, systemCommands.size)
+        assertEquals(11, systemCommands.size)
         assertTrue(systemCommands.all { it.isBuiltIn })
     }
 
@@ -133,7 +149,7 @@ class CommandManagerTest {
     fun getCommands_afterAddingCustom_includesIt() {
         commandManager.saveCustomCommand(Command("?myCmd", "do something"))
         val commands = commandManager.getCommands()
-        assertEquals(19, commands.size)
+        assertEquals(21, commands.size)
         assertTrue(commands.any { it.trigger == "?myCmd" })
     }
 

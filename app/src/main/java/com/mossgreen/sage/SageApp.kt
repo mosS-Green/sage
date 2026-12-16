@@ -29,6 +29,7 @@ class SageApp : Application() {
     companion object {
         const val CHANNEL_TRANSCRIPTION = "sage_transcription"
         const val CHANNEL_DOWNLOADS = "sage_downloads"
+        const val CHANNEL_REMINDERS = "sage_reminders"
     }
 
     override fun onCreate() {
@@ -59,10 +60,18 @@ class SageApp : Application() {
                 "Media Downloads",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications for downloaded YouTube and Facebook media"
+                description = "Notifications for downloaded YouTube, Facebook, and Instagram media"
+            }
+            val remindersChannel = NotificationChannel(
+                CHANNEL_REMINDERS,
+                "Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Scheduled reminders from ?rHHMM"
             }
             nm.createNotificationChannel(transcriptionChannel)
             nm.createNotificationChannel(downloadsChannel)
+            nm.createNotificationChannel(remindersChannel)
         }
     }
 

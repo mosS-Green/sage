@@ -78,17 +78,6 @@ fun KeysScreen(keyManager: KeyManager, prefs: SharedPreferences) {
     ) {
         ScreenTitle(stringResource(R.string.keys_title))
 
-        if (!keyManager.keystoreAvailable) {
-            SlateCard {
-                Text(
-                    text = keystoreErrorMsg,
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
         SlateCard {
             SlateTextField(
                 value = newKey,
@@ -159,7 +148,7 @@ fun KeysScreen(keyManager: KeyManager, prefs: SharedPreferences) {
                         }
                     }
                 },
-                enabled = newKey.isNotBlank() && !isTesting && keyManager.keystoreAvailable,
+                enabled = newKey.isNotBlank() && !isTesting,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {

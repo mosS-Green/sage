@@ -17,12 +17,11 @@ import android.view.HapticFeedbackConstants
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.mossgreen.sage.api.GeminiClient
-import com.mossgreen.sage.api.LastFmClient
 import com.mossgreen.sage.api.OpenAICompatibleClient
 import com.mossgreen.sage.manager.CommandManager
 import com.mossgreen.sage.manager.KeyManager
-import com.mossgreen.sage.manager.LastFmManager
 import com.mossgreen.sage.manager.MonitoredChatsManager
+import com.mossgreen.sage.manager.NowPlayingManager
 import com.mossgreen.sage.manager.ScreenCaptureManager
 import com.mossgreen.sage.manager.StatsManager
 import com.mossgreen.sage.manager.StoragePermissionManager
@@ -57,9 +56,8 @@ class AssistantService : AccessibilityService() {
     private lateinit var commandManager: CommandManager
     private lateinit var statsManager: StatsManager
     private lateinit var monitoredChatsManager: MonitoredChatsManager
-    private lateinit var lastFmManager: LastFmManager
+    private lateinit var nowPlayingManager: NowPlayingManager
     private lateinit var screenCaptureManager: ScreenCaptureManager
-    private val lastFmClient = LastFmClient()
     private val voiceNoteDetector = WhatsAppVoiceNoteDetector()
     private val client = GeminiClient()
     private val openAIClient = OpenAICompatibleClient()
@@ -78,6 +76,7 @@ class AssistantService : AccessibilityService() {
     private var triggerLastChars = setOf<Char>()
     private var cachedPrefix = CommandManager.DEFAULT_PREFIX
     private var cachedTranslatePrefix = ""
+    private var cachedReminderPrefix = ""
     @Volatile
     private var currentJob: Job? = null
     private var processingResetRunnable: Runnable? = null
@@ -132,7 +131,7 @@ class AssistantService : AccessibilityService() {
         commandManager = CommandManager(applicationContext)
         statsManager = StatsManager(applicationContext)
         monitoredChatsManager = MonitoredChatsManager(applicationContext)
-        lastFmManager = LastFmManager(applicationContext)
+        nowPlayingManager = NowPlayingManager(applicationContext)
         screenCaptureManager = ScreenCaptureManager(applicationContext)
         updateTriggers()
         startAutoTranscribeLoop()
@@ -141,6 +140,7 @@ class AssistantService : AccessibilityService() {
     private fun updateTriggers() {
         cachedPrefix = commandManager.getTriggerPrefix()
         cachedTranslatePrefix = "${cachedPrefix}translate:"
+        cachedReminderPrefix = "${cachedPrefix}r"
         val cmds = commandManager.getCommands()
         triggerLastChars = cmds.mapNotNull { it.trigger.lastOrNull() }.toSet()
         lastTriggerRefresh = System.currentTimeMillis()
@@ -247,7 +247,7 @@ class AssistantService : AccessibilityService() {
 
         val lastChar = text[text.length - 1]
         if (!triggerLastChars.contains(lastChar)) {
-            if (!lastChar.isLetterOrDigit() || !text.contains(cachedTranslatePrefix)) {
+            if (!lastChar.isLetterOrDigit() || (!text.contains(cachedTranslatePrefix) && !text.contains(cachedReminderPrefix))) {
                 source.safeRecycle()
                 return
             }
@@ -286,8 +286,8 @@ class AssistantService : AccessibilityService() {
             return
         }
 
-        if (command.isBuiltIn && command.trigger.endsWith("yt")) {
-            handleYouTubeCommand(source, cleanText, command)
+        if (command.isBuiltIn && command.trigger.endsWith("dl")) {
+            handleDownloadCommand(source, cleanText, command)
             return
         }
 
@@ -297,7 +297,19 @@ class AssistantService : AccessibilityService() {
         }
 
         if (command.isBuiltIn && command.trigger.endsWith("rn")) {
-            handleLastFmCommand(source, cleanText, command)
+            handleNowPlayingCommand(source, cleanText, command)
+            return
+        }
+
+        if (command.isBuiltIn && command.trigger.endsWith("=")) {
+            handleCalculatorCommand(source, cleanText, command)
+            return
+        }
+
+        if (command.isBuiltIn && command.trigger.startsWith(cachedReminderPrefix) &&
+            command.trigger.length == cachedReminderPrefix.length + 4 &&
+            command.trigger.substring(cachedReminderPrefix.length).all { it.isDigit() }) {
+            handleReminderCommand(source, cleanText, command)
             return
         }
 
@@ -575,7 +587,7 @@ class AssistantService : AccessibilityService() {
         }
     }
 
-    private fun handleYouTubeCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
+    private fun handleDownloadCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
         if (!isProcessing.compareAndSet(false, true)) {
             source.safeRecycle()
             return
@@ -589,10 +601,10 @@ class AssistantService : AccessibilityService() {
             var spinnerJob: Job? = null
             val originalText = text
             try {
-                val videoUrl = YouTubeDownloader.extractVideoUrl(text)
+                val videoUrl = MediaDownloader.extractVideoUrl(text)
                 if (videoUrl == null) {
                     withContext(Dispatchers.Main) {
-                        showToast("No YouTube or Facebook link found in text")
+                        showToast("No YouTube, Facebook, or Instagram link found in text")
                         performHapticFeedback(HapticFeedbackConstants.REJECT)
                     }
                     return@launch
@@ -602,7 +614,7 @@ class AssistantService : AccessibilityService() {
                 spinnerJob = spinner
 
                 val downloadResult = withContext(Dispatchers.IO) {
-                    YouTubeDownloader.download(videoUrl)
+                    MediaDownloader.download(applicationContext, videoUrl)
                 }
 
                 spinner.cancelAndJoin()
@@ -739,7 +751,7 @@ class AssistantService : AccessibilityService() {
         }
     }
 
-    private fun handleLastFmCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
+    private fun handleNowPlayingCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
         if (!isProcessing.compareAndSet(false, true)) {
             source.safeRecycle()
             return
@@ -750,33 +762,16 @@ class AssistantService : AccessibilityService() {
 
         currentJob = serviceScope.launch {
             val thisJob = coroutineContext[Job]
-            var spinnerJob: Job? = null
             val originalText = text
             try {
-                if (!lastFmManager.isConfigured()) {
-                    withContext(Dispatchers.Main) {
-                        showToast("Last.fm username and API key must be configured in Settings")
-                        performHapticFeedback(HapticFeedbackConstants.REJECT)
-                    }
-                    return@launch
-                }
-
-                val spinner = startInlineSpinner(source, originalText)
-                spinnerJob = spinner
-
-                val username = lastFmManager.getUsername()
-                val apiKey = lastFmManager.getApiKey()
-                val shownName = lastFmManager.getShownName()
-                val verb = lastFmManager.getVerb()
-
-                val result = lastFmClient.getRecentTrack(username, apiKey)
-
-                spinner.cancelAndJoin()
-                spinnerJob = null
-
+                val result = nowPlayingManager.getCurrentTrack()
                 if (result.isSuccess) {
                     val trackInfo = result.getOrThrow()
-                    val formatted = LastFmClient.formatOutput(shownName, verb, trackInfo)
+                    val formatted = NowPlayingManager.formatOutput(
+                        nowPlayingManager.getShownName(),
+                        nowPlayingManager.getVerb(),
+                        trackInfo
+                    )
                     val replaced = replaceText(source, formatted)
                     if (replaced) {
                         lastOriginalText = originalText
@@ -791,18 +786,121 @@ class AssistantService : AccessibilityService() {
                 } else {
                     replaceText(source, originalText)
                     performHapticFeedback(HapticFeedbackConstants.REJECT)
-                    val errMsg = result.exceptionOrNull()?.message ?: "Last.fm fetch failed"
+                    val errMsg = result.exceptionOrNull()?.message ?: "No active media playing"
                     showToast(errMsg)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                spinnerJob?.cancel()
                 replaceText(source, originalText)
                 withContext(Dispatchers.Main) {
                     performHapticFeedback(HapticFeedbackConstants.REJECT)
-                    showToast("Last.fm error: ${e.message}")
+                    showToast("Now Playing error: ${e.message}")
                 }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        cancelWatchdog()
+                        scheduleProcessingReset()
+                    }
+                    recycleIfUnowned(source)
+                }
+            }
+        }
+    }
+
+    private fun handleCalculatorCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
+        if (!isProcessing.compareAndSet(false, true)) {
+            source.safeRecycle()
+            return
+        }
+        startWatchdog()
+        cancelPendingProcessingReset()
+        currentJob?.cancel()
+
+        currentJob = serviceScope.launch {
+            val thisJob = coroutineContext[Job]
+            val originalText = text
+            try {
+                val calcResult = Calculator.evaluate(originalText)
+                if (calcResult.isSuccess) {
+                    val answer = calcResult.getOrThrow()
+                    val replaced = replaceText(source, answer)
+                    if (replaced) {
+                        lastOriginalText = originalText
+                        lastUndoSourceId = sourceId(source)
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        statsManager.recordUsage(command.trigger)
+                    } else {
+                        replaceText(source, originalText)
+                        performHapticFeedback(HapticFeedbackConstants.REJECT)
+                        showToast(getString(R.string.toast_replace_failed))
+                    }
+                } else {
+                    replaceText(source, originalText)
+                    performHapticFeedback(HapticFeedbackConstants.REJECT)
+                    showToast(calcResult.exceptionOrNull()?.message ?: "Invalid math expression")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                replaceText(source, originalText)
+                performHapticFeedback(HapticFeedbackConstants.REJECT)
+                showToast("Calculation error: ${e.message}")
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    if (currentJob === thisJob) {
+                        cancelWatchdog()
+                        scheduleProcessingReset()
+                    }
+                    recycleIfUnowned(source)
+                }
+            }
+        }
+    }
+
+    private fun handleReminderCommand(source: AccessibilityNodeInfo, text: String, command: Command) {
+        if (!isProcessing.compareAndSet(false, true)) {
+            source.safeRecycle()
+            return
+        }
+        startWatchdog()
+        cancelPendingProcessingReset()
+        currentJob?.cancel()
+
+        currentJob = serviceScope.launch {
+            val thisJob = coroutineContext[Job]
+            val originalText = text
+            try {
+                val hhmm = command.trigger.takeLast(4)
+                val hour = hhmm.substring(0, 2).toIntOrNull() ?: -1
+                val minute = hhmm.substring(2, 4).toIntOrNull() ?: -1
+
+                val scheduleResult = ReminderManager.scheduleReminder(applicationContext, hour, minute, originalText)
+                if (scheduleResult.isSuccess) {
+                    val formattedTime = scheduleResult.getOrThrow()
+                    val replacement = "Reminder set for $formattedTime"
+                    val replaced = replaceText(source, replacement)
+                    if (replaced) {
+                        lastOriginalText = originalText
+                        lastUndoSourceId = sourceId(source)
+                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        statsManager.recordUsage(command.trigger)
+
+                        delay(1500)
+                        replaceText(source, "")
+                    }
+                } else {
+                    replaceText(source, originalText)
+                    performHapticFeedback(HapticFeedbackConstants.REJECT)
+                    showToast(scheduleResult.exceptionOrNull()?.message ?: "Invalid reminder time")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                replaceText(source, originalText)
+                performHapticFeedback(HapticFeedbackConstants.REJECT)
+                showToast("Reminder failed: ${e.message}")
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (currentJob === thisJob) {
@@ -1277,8 +1375,17 @@ class AssistantService : AccessibilityService() {
         }
     }
 
+    private data class PendingVnRetry(
+        val voiceNote: DetectedVoiceNote,
+        val attempts: Int,
+        val nextRetryAt: Long
+    )
+
     private fun startAutoTranscribeLoop() {
         autoTranscribeJob?.cancel()
+        val retryDelaysMs = longArrayOf(15_000L, 30_000L, 60_000L)
+        val pendingRetries = mutableListOf<PendingVnRetry>()
+
         autoTranscribeJob = serviceScope.launch {
             while (isActive) {
                 try {
@@ -1291,9 +1398,25 @@ class AssistantService : AccessibilityService() {
                         voiceNoteDetector.scanForNewVoiceNotes()
                     }
 
-                    for (voiceNote in detectedList) {
+                    val workQueue = mutableListOf<Pair<DetectedVoiceNote, Int>>()
+                    for (vn in detectedList) {
+                        if (monitoredChatsManager.isMonitored(vn.chatName)) {
+                            workQueue.add(vn to 0)
+                        }
+                    }
+
+                    val nowTick = System.currentTimeMillis()
+                    val dueIter = pendingRetries.iterator()
+                    while (dueIter.hasNext()) {
+                        val pending = dueIter.next()
+                        if (pending.nextRetryAt <= nowTick) {
+                            dueIter.remove()
+                            workQueue.add(pending.voiceNote to pending.attempts)
+                        }
+                    }
+
+                    for ((voiceNote, attempt) in workQueue) {
                         if (!isActive) break
-                        if (!monitoredChatsManager.isMonitored(voiceNote.chatName)) continue
 
                         // 3-second break between transcriptions
                         val now = System.currentTimeMillis()
@@ -1312,11 +1435,28 @@ class AssistantService : AccessibilityService() {
 
                         if (result.isSuccess) {
                             val transcribedContent = result.getOrThrow()
-                            val formattedReply = "${voiceNote.username} at ${voiceNote.formattedTimestamp}:\n> $transcribedContent"
+                            val header = if (isKnownSender(voiceNote.username)) {
+                                "${voiceNote.username} at ${voiceNote.formattedTimestamp}"
+                            } else {
+                                voiceNote.formattedTimestamp
+                            }
+                            val formattedReply = "$header:\n> $transcribedContent"
                             postTranscriptionNotification(voiceNote, formattedReply)
                         } else {
                             val errMsg = result.exceptionOrNull()?.message ?: "Transcription failed"
-                            postTranscriptionErrorNotification(voiceNote, errMsg)
+                            if (attempt < retryDelaysMs.size && voiceNote.file.exists()) {
+                                val delayMs = retryDelaysMs[attempt]
+                                pendingRetries.add(
+                                    PendingVnRetry(
+                                        voiceNote = voiceNote,
+                                        attempts = attempt + 1,
+                                        nextRetryAt = System.currentTimeMillis() + delayMs
+                                    )
+                                )
+                                postTranscriptionRetryingNotification(voiceNote, delayMs / 1000L)
+                            } else {
+                                postTranscriptionErrorNotification(voiceNote, errMsg)
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -1326,6 +1466,11 @@ class AssistantService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    private fun isKnownSender(username: String): Boolean {
+        val trimmed = username.trim()
+        return trimmed.isNotEmpty() && !trimmed.equals("Unknown", ignoreCase = true)
     }
 
     private var transcriptionNotificationCounter = 0
@@ -1338,7 +1483,8 @@ class AssistantService : AccessibilityService() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val notificationId = notificationIdForVoiceNote(voiceNote)
 
-        val title = "⚙️ Transcribing — ${voiceNote.username}"
+        val label = if (isKnownSender(voiceNote.username)) voiceNote.username else voiceNote.formattedTimestamp
+        val title = "⚙️ Transcribing — $label"
         val content = voiceNote.file.name
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1359,11 +1505,40 @@ class AssistantService : AccessibilityService() {
         nm.notify(notificationId, notification)
     }
 
+    private fun postTranscriptionRetryingNotification(voiceNote: DetectedVoiceNote, delaySeconds: Long) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val notificationId = notificationIdForVoiceNote(voiceNote)
+
+        val label = if (isKnownSender(voiceNote.username)) voiceNote.username else voiceNote.formattedTimestamp
+        val title = "⏳ Retrying in ${delaySeconds}s — $label"
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.Notification.Builder(this, SageApp.CHANNEL_TRANSCRIPTION)
+        } else {
+            @Suppress("DEPRECATION")
+            android.app.Notification.Builder(this)
+        }
+
+        val notification = builder
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(voiceNote.file.name)
+            .setAutoCancel(false)
+            .setOngoing(true)
+            .build()
+
+        nm.notify(notificationId, notification)
+    }
+
     private fun postTranscriptionNotification(voiceNote: DetectedVoiceNote, formattedText: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val notificationId = notificationIdForVoiceNote(voiceNote)
 
-        val title = "📝 ${voiceNote.username} at ${voiceNote.formattedTimestamp}"
+        val title = if (isKnownSender(voiceNote.username)) {
+            "📝 ${voiceNote.username} at ${voiceNote.formattedTimestamp}"
+        } else {
+            "📝 ${voiceNote.formattedTimestamp}"
+        }
 
         // Copy action
         val copyIntent = android.content.Intent(CopyTranscriptionReceiver.ACTION_COPY).apply {
@@ -1406,7 +1581,8 @@ class AssistantService : AccessibilityService() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val notificationId = notificationIdForVoiceNote(voiceNote)
 
-        val title = "❌ Transcription Error — ${voiceNote.username}"
+        val label = if (isKnownSender(voiceNote.username)) voiceNote.username else voiceNote.formattedTimestamp
+        val title = "❌ Transcription Error — $label"
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             android.app.Notification.Builder(this, SageApp.CHANNEL_TRANSCRIPTION)
@@ -1430,19 +1606,14 @@ class AssistantService : AccessibilityService() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val notificationId = file.absolutePath.hashCode()
+            val workName = "cleanup_dl_$notificationId"
+
             val uri = androidx.core.content.FileProvider.getUriForFile(
                 this,
                 "$packageName.fileprovider",
                 file
             )
-            val mimeType = when (file.extension.lowercase()) {
-                "mp4" -> "video/mp4"
-                "webm" -> "video/webm"
-                "m4a" -> "audio/mp4"
-                "opus" -> "audio/opus"
-                "mp3" -> "audio/mpeg"
-                else -> "*/*"
-            }
+            val mimeType = MediaDownloader.mimeTypeFor(file)
             val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(android.content.Intent.EXTRA_STREAM, uri)
@@ -1454,11 +1625,38 @@ class AssistantService : AccessibilityService() {
                         android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val pendingIntent = android.app.PendingIntent.getActivity(
+            val sharePendingIntent = android.app.PendingIntent.getActivity(
                 this,
                 notificationId,
                 chooserIntent,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val saveIntent = android.content.Intent(DownloadActionReceiver.ACTION_SAVE).apply {
+                setPackage(packageName)
+                putExtra(DownloadActionReceiver.EXTRA_FILE_PATH, file.absolutePath)
+                putExtra(DownloadActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(DownloadActionReceiver.EXTRA_WORK_NAME, workName)
+            }
+            val savePendingIntent = android.app.PendingIntent.getBroadcast(
+                this,
+                notificationId xor 0x1234,
+                saveIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val cleanupData = androidx.work.workDataOf(
+                com.mossgreen.sage.worker.CleanupDownloadWorker.KEY_FILE_PATH to file.absolutePath,
+                com.mossgreen.sage.worker.CleanupDownloadWorker.KEY_NOTIFICATION_ID to notificationId
+            )
+            val cleanupRequest = androidx.work.OneTimeWorkRequestBuilder<com.mossgreen.sage.worker.CleanupDownloadWorker>()
+                .setInitialDelay(MediaDownloader.CLEANUP_DELAY_MINUTES, java.util.concurrent.TimeUnit.MINUTES)
+                .setInputData(cleanupData)
+                .build()
+            androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                workName,
+                androidx.work.ExistingWorkPolicy.REPLACE,
+                cleanupRequest
             )
 
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1471,9 +1669,19 @@ class AssistantService : AccessibilityService() {
             val notification = builder
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Download Complete")
-                .setContentText("Tap to share ${file.name}")
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
+                .setContentText("${file.name} (auto-clears in ${MediaDownloader.CLEANUP_DELAY_MINUTES}m)")
+                .setContentIntent(sharePendingIntent)
+                .addAction(
+                    android.app.Notification.Action.Builder(
+                        null, "Save", savePendingIntent
+                    ).build()
+                )
+                .addAction(
+                    android.app.Notification.Action.Builder(
+                        null, "Share", sharePendingIntent
+                    ).build()
+                )
+                .setAutoCancel(false)
                 .build()
 
             nm.notify(notificationId, notification)

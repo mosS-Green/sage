@@ -37,15 +37,9 @@ object PrefKeys {
     /** JSON string array of WhatsApp chat names to monitor (empty = monitor all). */
     const val MONITORED_CHATS = "monitored_chats"
 
-    /** Last.fm account username. */
-    const val LASTFM_USERNAME = "lastfm_username"
+    /** Display name shown in ?rn output (e.g. "Leaf", defaults to "I"). */
+    const val RN_SHOWN_NAME = "rn_shown_name"
 
-    /** Last.fm API Key. */
-    const val LASTFM_API_KEY = "lastfm_api_key"
-
-    /** Last.fm display name (shown-name in ?rn output). */
-    const val LASTFM_SHOWN_NAME = "lastfm_shown_name"
-
-    /** Last.fm verb in ?rn output (e.g. "listening", "vibing"). */
-    const val LASTFM_VERB = "lastfm_verb"
+    /** Verb in ?rn output (e.g. "listening", "vibing"). */
+    const val RN_VERB = "rn_verb"
 }
