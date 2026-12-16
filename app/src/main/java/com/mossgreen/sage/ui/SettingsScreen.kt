@@ -111,6 +111,7 @@ fun SettingsScreen(
     var ytDlpSuccess by remember { mutableStateOf(false) }
     val ytDlpUpdatedMsg = stringResource(R.string.ytdlp_updated)
     val ytDlpUpToDateMsg = stringResource(R.string.ytdlp_up_to_date)
+    val ytDlpUpdateFailedTemplate = stringResource(R.string.ytdlp_update_failed, "__ERR__")
 
     val prefixErrorLength = stringResource(R.string.settings_prefix_error_length)
     val prefixErrorWhitespace = stringResource(R.string.settings_prefix_error_whitespace)
@@ -573,8 +574,8 @@ fun SettingsScreen(
                             },
                             onFailure = { err ->
                                 ytDlpSuccess = false
-                                ytDlpMessage = context.getString(
-                                    R.string.ytdlp_update_failed,
+                                ytDlpMessage = ytDlpUpdateFailedTemplate.replace(
+                                    "__ERR__",
                                     err.message ?: "Unknown error"
                                 )
                             }
