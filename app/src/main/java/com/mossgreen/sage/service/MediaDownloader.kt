@@ -31,7 +31,7 @@ object MediaDownloader {
     )
 
     private val IG_URL_PATTERN = Pattern.compile(
-        "(https?://)?(www\\.|m\\.)?(instagram\\.com/(reel|reels|p|tv|stories)/|instagr\\.am/(p|reel)/)[^\\s]+",
+        "(https?://)?([a-z0-9-]+\\.)?(instagram\\.com|instagr\\.am)/[^\\s]+",
         Pattern.CASE_INSENSITIVE
     )
 

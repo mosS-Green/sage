@@ -77,5 +77,13 @@ class MediaDownloaderTest {
             "https://instagram.com/p/XYZ789/",
             MediaDownloader.extractVideoUrl("https://instagram.com/p/XYZ789/ ?dl")
         )
+        assertEquals(
+            "https://www.instagram.com/someuser/reel/ABC123/",
+            MediaDownloader.extractVideoUrl("https://www.instagram.com/someuser/reel/ABC123/ ?dl")
+        )
+        assertEquals(
+            "https://www.instagram.com/share/reel/BA12345/",
+            MediaDownloader.extractVideoUrl("https://www.instagram.com/share/reel/BA12345/ ?dl")
+        )
     }
 }
