@@ -93,7 +93,11 @@ object MediaDownloader {
      * Downloads video+audio (YouTube, Facebook, Instagram) or audio-only (YouTube Music)
      * using yt-dlp into a temporary staging directory.
      */
-    fun download(context: Context, url: String): Result<File> {
+    fun download(
+        context: Context,
+        url: String,
+        onProgress: (Float, Long, String) -> Unit = { _, _, _ -> }
+    ): Result<File> {
         return try {
             ensureInitialized(context)
             sweepExpiredStagingFiles(context)
@@ -120,7 +124,9 @@ object MediaDownloader {
                 }
             }
 
-            YoutubeDL.getInstance().execute(request) { _, _, _ -> }
+            YoutubeDL.getInstance().execute(request) { progress, etaInSeconds, line ->
+                onProgress(progress, etaInSeconds, line)
+            }
 
             val downloaded = stagingDir.listFiles()?.firstOrNull { file ->
                 file.isFile &&

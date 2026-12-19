@@ -598,8 +598,8 @@ class AssistantService : AccessibilityService() {
 
         currentJob = serviceScope.launch {
             val thisJob = coroutineContext[Job]
-            var spinnerJob: Job? = null
             val originalText = text
+            val progressNotificationId = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt()
             try {
                 val videoUrl = MediaDownloader.extractVideoUrl(text)
                 if (videoUrl == null) {
@@ -610,44 +610,48 @@ class AssistantService : AccessibilityService() {
                     return@launch
                 }
 
-                val spinner = startInlineSpinner(source, originalText)
-                spinnerJob = spinner
+                // Clear the text field immediately and show download progress in notification
+                val cleared = replaceText(source, "")
+                if (cleared) {
+                    lastOriginalText = originalText
+                    lastUndoSourceId = sourceId(source)
+                }
+                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                statsManager.recordUsage(command.trigger)
 
+                postDownloadProgressNotification(progressNotificationId, "Starting download…", 0, true)
+
+                var lastNotifyMs = 0L
+                var lastPct = -1
                 val downloadResult = withContext(Dispatchers.IO) {
-                    MediaDownloader.download(applicationContext, videoUrl)
+                    MediaDownloader.download(applicationContext, videoUrl) { progress, etaSeconds, _ ->
+                        val pct = progress.toInt().coerceIn(0, 100)
+                        val now = System.currentTimeMillis()
+                        if (pct != lastPct && (now - lastNotifyMs >= 500L || pct == 100)) {
+                            lastPct = pct
+                            lastNotifyMs = now
+                            val status = if (etaSeconds > 0) "$pct% • ETA ${etaSeconds}s" else "$pct%"
+                            postDownloadProgressNotification(progressNotificationId, status, pct, pct <= 0)
+                        }
+                    }
                 }
 
-                spinner.cancelAndJoin()
-                spinnerJob = null
-
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 if (downloadResult.isSuccess) {
+                    nm.cancel(progressNotificationId)
                     val file = downloadResult.getOrThrow()
                     postDownloadNotification(file)
-                    val replacement = "Downloaded: ${file.name}"
-                    val replaced = replaceText(source, replacement)
-                    if (replaced) {
-                        lastOriginalText = originalText
-                        lastUndoSourceId = sourceId(source)
-                        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        statsManager.recordUsage(command.trigger)
-
-                        // Clear text after 2 seconds delay
-                        delay(2000)
-                        replaceText(source, "")
-                    }
                 } else {
-                    replaceText(source, originalText)
-                    performHapticFeedback(HapticFeedbackConstants.REJECT)
                     val errMsg = downloadResult.exceptionOrNull()?.message ?: "Download failed"
+                    postDownloadErrorNotification(progressNotificationId, errMsg)
                     showToast(errMsg)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                spinnerJob?.cancel()
-                replaceText(source, originalText)
-                performHapticFeedback(HapticFeedbackConstants.REJECT)
-                showToast("Download failed: ${e.message}")
+                val errMsg = e.message ?: "Download failed"
+                postDownloadErrorNotification(progressNotificationId, errMsg)
+                showToast("Download failed: $errMsg")
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
                     if (currentJob === thisJob) {
@@ -657,6 +661,57 @@ class AssistantService : AccessibilityService() {
                     recycleIfUnowned(source)
                 }
             }
+        }
+    }
+
+    private fun postDownloadProgressNotification(
+        notificationId: Int,
+        statusText: String,
+        progress: Int,
+        indeterminate: Boolean
+    ) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(this, SageApp.CHANNEL_DOWNLOADS)
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Downloading media…")
+                .setContentText(statusText)
+                .setProgress(100, progress, indeterminate)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            nm.notify(notificationId, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to post download progress notification", e)
+        }
+    }
+
+    private fun postDownloadErrorNotification(notificationId: Int, errorMsg: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(this, SageApp.CHANNEL_DOWNLOADS)
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Download failed")
+                .setContentText(errorMsg)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(errorMsg))
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .build()
+            nm.notify(notificationId, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to post download error notification", e)
         }
     }
 
