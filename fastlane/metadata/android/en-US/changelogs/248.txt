@@ -1,0 +1,1 @@
+- feat: add AssistantService and MediaDownloader implementations
